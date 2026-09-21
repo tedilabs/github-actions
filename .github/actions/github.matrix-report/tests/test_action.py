@@ -24,6 +24,8 @@ class MatrixReport(unittest.TestCase):
       "GITHUB_STEP_SUMMARY": str(self.root / "summary"),
       "ID_LABEL": "Directory",
       "TITLE": "Terraform Integration",
+      "TABLE_ENABLED": ACTION["inputs"]["table_enabled"]["default"],
+      "MAX_COMMENT_BYTES": STEPS["render"]["env"]["MAX_COMMENT_BYTES"],
       "RUN_URL": "https://example.com/run",
     }
 
