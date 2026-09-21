@@ -156,7 +156,7 @@ runs:
 
       if [ "$total" -eq 0 ]; then
         failed=0
-        printf '### %s\n\nNo results were collected.\n' "$TITLE" > "$report"
+        printf '## %s\n\nNo results were collected.\n' "$TITLE" > "$report"
       else
         # Separate jobs can contribute disjoint checks to the same target. Keep setup failures when
         # combining their rows, and count targets rather than the number of collected artifacts.
@@ -198,7 +198,7 @@ runs:
           ] | join("\n\n---\n\n")
         ' "${files[@]}")"
 
-        printf '### %s\n\n' "$TITLE" > "$report"
+        printf '## %s\n\n' "$TITLE" > "$report"
         if [ "$TABLE_ENABLED" = "true" ]; then
           printf '%s\n\n' "$table" >> "$report"
         fi
@@ -218,7 +218,7 @@ runs:
         if [ "$total" -eq 0 ]; then
           cp "$report" "$comment"
         else
-          printf '### %s\n\n' "$TITLE" > "$comment"
+          printf '## %s\n\n' "$TITLE" > "$comment"
           if [ "$TABLE_ENABLED" = "true" ]; then
             printf '%s\n\n' "$table" >> "$comment"
           fi
