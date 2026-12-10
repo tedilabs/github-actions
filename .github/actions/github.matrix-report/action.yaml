@@ -8,7 +8,7 @@ inputs:
     description: "(Required) `collect` records the results of the current matrix job and uploads them as an artifact. `publish` downloads every collected result and renders the report. Run `publish` in a job that `needs` the matrix job with `if: always()`."
   id:
     required: false
-    description: "(Required in `collect` mode) The label of this matrix job's row (e.g. `modules/foo` or `account/iam / master`)."
+    description: "(Required in `collect` mode) The label of this matrix job's row (e.g. `modules/foo` or `account/iam / master`). Separate jobs may collect different checks for the same id; publish merges them into one row."
   id_label:
     required: false
     default: Target
@@ -69,6 +69,7 @@ runs:
       ID: ${{ inputs.id }}
       RESULTS: ${{ inputs.results }}
       JOB_STATUS: ${{ inputs.job_status }}
+      JOB_ID: ${{ github.job }}
     run: |
       if [ -z "$ID" ] || ! jq -e 'type == "object" and length > 0' <<< "$RESULTS" >/dev/null 2>&1; then
         echo "::error::Inputs 'id' and 'results' (a non-empty JSON object) are required in collect mode."
@@ -79,7 +80,7 @@ runs:
       results="$(jq -c 'with_entries(select(.value != ""))' <<< "$RESULTS")"
 
       # Artifact names cannot contain path separators or most punctuation, so derive a safe unique key.
-      key="$(printf '%s' "$ID" | tr -c 'A-Za-z0-9._-' '-')-$(printf '%s' "$ID" | shasum | cut -c1-8)"
+      key="$(printf '%s' "$ID" | tr -c 'A-Za-z0-9._-' '-')-$(printf '%s' "$ID" | shasum | cut -c1-8)-$JOB_ID"
       dir="$RUNNER_TEMP/matrix-report"
       mkdir -p "$dir"
       jq -n --arg id "$ID" --arg job_status "$JOB_STATUS" --argjson results "$results" \
@@ -140,8 +141,16 @@ runs:
         failed=0
         printf '### %s\n\nNo results were collected.\n' "$TITLE" > "$report"
       else
-        failed="$(jq -s 'map(select((.results | map(. == "failure") | any) or .job_status == "failure")) | length' "${files[@]}")"
-        table="$(jq -s -r --arg label "$ID_LABEL" '
+        # Separate jobs can contribute disjoint checks to the same target. Keep setup failures when
+        # combining their rows, and count targets rather than the number of collected artifacts.
+        rows="$(jq -s 'group_by(.id) | map({
+          id: .[0].id,
+          job_status: (if any(.job_status == "failure") then "failure" else .[0].job_status end),
+          results: (map(.results) | add)
+        })' "${files[@]}")"
+        total="$(jq 'length' <<< "$rows")"
+        failed="$(jq 'map(select((.results | map(. == "failure") | any) or .job_status == "failure")) | length' <<< "$rows")"
+        table="$(jq -r --arg label "$ID_LABEL" '
           def icon: {success: "✅", failure: "❌", skipped: "⏭️", cancelled: "⚠️"}[.] // .;
           sort_by(.id) as $rows
           | ($rows[0].results | keys_unsorted) as $first
@@ -152,7 +161,7 @@ runs:
             ($rows[]
               | (if .job_status == "failure" and ((.results | map(. == "failure") | any) | not) then "⚠️ " else "" end) as $flag
               | "| \($flag)\(.id) | \([$cols[] as $c | (.results[$c] // "-") | icon] | join(" | ")) |")
-        ' "${files[@]}")"
+        ' <<< "$rows")"
 
         if [ "$failed" -eq 0 ]; then
           footer="✅ All $total passed."

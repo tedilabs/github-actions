@@ -97,6 +97,33 @@ on:
         required: false
         description: "(Optional) A comma-separated list of submodule directories to exclude when `terraform_docs_recursive` is enabled, relative to `terraform_docs_recursive_path`."
 
+      test_enabled:
+        type: boolean
+        required: false
+        default: false
+        description: "(Optional) Whether to run `terraform test` in a separate job, in parallel with lint. Requires Terraform 1.6 or later; mocked providers require 1.7 or later. Test files control plan/apply behavior and may create real resources. Defaults to `false`."
+      test_directory:
+        type: string
+        required: false
+        default: tests
+        description: "(Optional) The test directory relative to each Terraform target, passed to init and test. Discovery is non-recursive; tests directly in the target are also loaded. Defaults to `tests`."
+      test_filters:
+        type: string
+        required: false
+        description: "(Optional) Test files to execute, one target-relative path per line including the test directory (e.g. `tests/main.tftest.hcl`). Omit to execute all discovered test files."
+      test_var_files:
+        type: string
+        required: false
+        description: "(Optional) Variable files to load for tests, one target-relative path per line. Files are loaded in order, before `test_vars`."
+      test_vars:
+        type: string
+        required: false
+        description: "(Optional) Non-sensitive test variable assignments, one `key=value` per line. Spaces and HCL expressions are preserved; do not add shell quotes."
+      test_parallelism:
+        type: string
+        required: false
+        description: "(Optional) The maximum concurrent resource operations within each test run, passed as `-parallelism`. Requires Terraform 1.12 or later. Omit to use Terraform's default of 10."
+
       pr_comment_enabled:
         type: boolean
         required: false
@@ -234,11 +261,71 @@ jobs:
           }
 
 
+  test:
+    name: Test (${{ matrix.path }})
+    needs:
+    - changed
+    if: inputs.test_enabled && needs.changed.outputs.has_directories == 'true'
+    runs-on: ${{ fromJson(inputs.runs_on) }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        path: ${{ fromJson(needs.changed.outputs.directories) }}
+
+    steps:
+    - name: Checkout
+      id: checkout
+      uses: actions/checkout@v7
+
+    - name: Set up tools
+      id: setup-tools
+      uses: tedilabs/github-actions/.github/actions/mise.setup-tools@main
+      with:
+        working_directory: ${{ matrix.path }}
+        install_args: terraform
+
+    - name: Configure Terraform Credentials
+      id: configure-credentials
+      uses: tedilabs/github-actions/.github/actions/terraform.configure-credentials@main
+      with:
+        host: ${{ inputs.terraform_host }}
+        token: ${{ secrets.terraform_token }}
+
+    - name: Test
+      id: test
+      continue-on-error: true
+      uses: tedilabs/github-actions/.github/actions/terraform.test@main
+      with:
+        target_dir: ${{ matrix.path }}
+        test_directory: ${{ inputs.test_directory }}
+        filters: ${{ inputs.test_filters }}
+        var_files: ${{ inputs.test_var_files }}
+        vars: ${{ inputs.test_vars }}
+        parallelism: ${{ inputs.test_parallelism }}
+
+    - name: Collect Results
+      id: results
+      if: always()
+      uses: tedilabs/github-actions/.github/actions/github.matrix-report@main
+      with:
+        mode: collect
+        id: ${{ matrix.path }}
+        id_label: Directory
+        artifact_prefix: terraform-integration
+        job_status: ${{ job.status }}
+        results: |
+          {
+            "test": "${{ steps.test.outputs.skipped == 'true' && 'skipped' || steps.test.outcome }}"
+          }
+
+
   report:
     name: Report
     needs:
     - changed
     - lint
+    - test
     if: always() && needs.changed.outputs.has_directories == 'true'
     runs-on: ${{ fromJson(inputs.runs_on) }}
 

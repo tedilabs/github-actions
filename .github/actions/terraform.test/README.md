@@ -70,6 +70,61 @@ Other outputs are empty when skipped. Discovery is non-recursive, matching
 Terraform; tests directly in `target_dir` are always considered. Filters select
 from discovered test files using Terraform's own matching behavior.
 
+## Reusable integration workflows
+
+Both `terraform.modules.integration.yaml` and `terraform.workspaces.integration.yaml`
+accept `test_enabled` (default `false`), `test_directory` (default `tests`),
+`test_filters`, `test_var_files`, `test_vars`, and `test_parallelism`.
+`test_parallelism` limits resource operations within each test run, not matrix jobs
+or concurrent test runs. It requires Terraform 1.12 or later when set; omitting it
+uses Terraform's default of 10. For example:
+
+```yaml
+jobs:
+  integration:
+    uses: tedilabs/github-actions/.github/workflows/terraform.modules.integration.yaml@main
+    with:
+      test_enabled: true
+      test_parallelism: "5"
+      test_directory: tests/unit
+      test_filters: |
+        tests/unit/outputs.tftest.hcl
+    permissions:
+      contents: read
+      pull-requests: write
+```
+
+Use `terraform.workspaces.integration.yaml` for workspace repositories with the
+same test inputs. Modules run tests in each changed directory. Workspaces run
+tests in the project directory with `TF_WORKSPACE` set to the changed workspace;
+test paths are relative to the project, not the workspace subdirectory. Workspace
+variable files are not loaded automatically. Use test-file variables or explicit
+`test_var_files` / `test_vars` as appropriate; these workflow inputs apply to every
+matrix target and do not interpolate workspace names.
+
+The job graph is `changed -> [lint, test] -> report`: lint and test run independently,
+and the existing report combines their results into one row per target and one
+sticky PR comment. A failed test fails its job after collecting results. Targets
+without test files show `skipped`; disabling tests omits the test column entirely.
+Terraform is installed from the same repository/directory mise configuration as
+lint. The existing `terraform_host` and `terraform_token` configure private registry
+access in both jobs; they do not configure cloud-provider credentials.
+
+These workflows are a good fit for fast tests using mocked providers or plan
+assertions. [Terraform test files](https://developer.hashicorp.com/terraform/language/tests)
+decide whether to plan or apply; the workflow does not enforce a test type or
+prevent resource creation. A plan with real providers may still need credentials
+and make API requests. [Mock providers](https://developer.hashicorp.com/terraform/language/tests/mocking)
+allow tests without real infrastructure or provider credentials.
+
+Keep costly apply/E2E tests in a separate job or workflow with its own credentials,
+test environment, and execution policy, using this composite action directly.
+That job can depend on lint and fast tests succeeding. Unit and contract suites
+can share a test job when their tools, credentials, and runtime are similar;
+use separate jobs when those requirements differ. Test directories are
+non-recursive, and root-level test files are also discovered, so use explicit
+filters when selecting a subset of suites.
+
 ## Reports and remote execution
 
 The JUnit report is written by Terraform on both passing and failing test runs.
