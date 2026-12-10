@@ -254,4 +254,4 @@ runs:
     with:
       title: "❌ terraform test · ${{ inputs.target_dir }}${{ inputs.workspace && format(' ({0})', inputs.workspace) || '' }}"
       file: ${{ steps.test.outputs.log_file }}
-      lang: ${{ inputs.format == 'json' && 'json' || 'text' }}
+      lang: ${{ inputs.format }}
