@@ -1,0 +1,44 @@
+name: Test - GitHub Matrix Report
+
+
+on:
+  pull_request:
+    paths:
+    - .github/actions/github.matrix-report/**
+    - .github/workflows/github.matrix-report.test.yaml
+    - .github/workflows/terraform.modules.integration.yaml
+    - .github/workflows/terraform.workspaces.integration.yaml
+  push:
+    branches:
+    - main
+    paths:
+    - .github/actions/github.matrix-report/**
+    - .github/workflows/github.matrix-report.test.yaml
+    - .github/workflows/terraform.modules.integration.yaml
+    - .github/workflows/terraform.workspaces.integration.yaml
+  workflow_dispatch: {}
+
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Set up tools
+      uses: tedilabs/github-actions/.github/actions/mise.setup-tools@main
+      with:
+        mise_toml: |
+          [tools]
+          uv = "latest"
+
+    - name: Test
+      run: uv run --with pyyaml python .github/actions/github.matrix-report/tests/test_action.py

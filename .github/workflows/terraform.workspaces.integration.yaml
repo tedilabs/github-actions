@@ -95,6 +95,29 @@ on:
         default: --sort-by required
         description: "(Optional) Additional arguments to pass to `terraform-docs`. Defaults to `--sort-by required`."
 
+      test_enabled:
+        type: boolean
+        required: false
+        default: false
+        description: "(Optional) Whether to run `terraform test` in a separate job, in parallel with lint. Requires Terraform 1.6 or later; mocked providers require 1.7 or later. Test files control plan/apply behavior and may create real resources. Defaults to `false`."
+      test_directory:
+        type: string
+        required: false
+        default: tests
+        description: "(Optional) The test directory relative to each Terraform target, passed to init and test. Discovery is non-recursive; tests directly in the target are also loaded. Defaults to `tests`."
+      test_filters:
+        type: string
+        required: false
+        description: "(Optional) Test files to execute, one target-relative path per line including the test directory (e.g. `tests/main.tftest.hcl`). Omit to execute all discovered test files."
+      test_var_files:
+        type: string
+        required: false
+        description: "(Optional) Variable files to load for tests, one target-relative path per line. Files are loaded in order, before `test_vars`."
+      test_vars:
+        type: string
+        required: false
+        description: "(Optional) Non-sensitive test variable assignments, one `key=value` per line. Spaces and HCL expressions are preserved; do not add shell quotes."
+
       pr_comment_enabled:
         type: boolean
         required: false
@@ -241,11 +264,71 @@ jobs:
           }
 
 
+  test:
+    name: Test (${{ matrix.project }}${{ matrix.workspace && format(' / {0}', matrix.workspace) || '' }})
+    needs:
+    - changed
+    if: inputs.test_enabled && needs.changed.outputs.has_targets == 'true'
+    runs-on: ${{ fromJson(inputs.runs_on) }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.changed.outputs.targets) }}
+
+    steps:
+    - name: Checkout
+      id: checkout
+      uses: actions/checkout@v7
+
+    - name: Set up tools
+      id: setup-tools
+      uses: tedilabs/github-actions/.github/actions/mise.setup-tools@main
+      with:
+        working_directory: ${{ matrix.project }}${{ matrix.workspace && format('/{0}', matrix.workspace) || '' }}
+        install_args: terraform
+
+    - name: Configure Terraform Credentials
+      id: configure-credentials
+      uses: tedilabs/github-actions/.github/actions/terraform.configure-credentials@main
+      with:
+        host: ${{ inputs.terraform_host }}
+        token: ${{ secrets.terraform_token }}
+
+    - name: Test
+      id: test
+      continue-on-error: true
+      uses: tedilabs/github-actions/.github/actions/terraform.test@main
+      with:
+        target_dir: ${{ matrix.project }}
+        workspace: ${{ matrix.workspace }}
+        test_directory: ${{ inputs.test_directory }}
+        filters: ${{ inputs.test_filters }}
+        var_files: ${{ inputs.test_var_files }}
+        vars: ${{ inputs.test_vars }}
+
+    - name: Collect Results
+      id: results
+      if: always()
+      uses: tedilabs/github-actions/.github/actions/github.matrix-report@main
+      with:
+        mode: collect
+        id: ${{ matrix.project }}${{ matrix.workspace && format(' / {0}', matrix.workspace) || '' }}
+        id_label: Workspace
+        artifact_prefix: terraform-workspaces-integration
+        job_status: ${{ job.status }}
+        results: |
+          {
+            "test": "${{ steps.test.outputs.skipped == 'true' && 'skipped' || steps.test.outcome }}"
+          }
+
+
   report:
     name: Report
     needs:
     - changed
     - lint
+    - test
     if: always() && needs.changed.outputs.has_targets == 'true'
     runs-on: ${{ fromJson(inputs.runs_on) }}
 
