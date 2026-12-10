@@ -119,6 +119,10 @@ on:
         type: string
         required: false
         description: "(Optional) Non-sensitive test variable assignments, one `key=value` per line. Spaces and HCL expressions are preserved; do not add shell quotes."
+      test_parallelism:
+        type: string
+        required: false
+        description: "(Optional) The maximum concurrent resource operations within each test run, passed as `-parallelism`. Requires Terraform 1.12 or later. Omit to use Terraform's default of 10."
 
       pr_comment_enabled:
         type: boolean
@@ -298,6 +302,7 @@ jobs:
         filters: ${{ inputs.test_filters }}
         var_files: ${{ inputs.test_var_files }}
         vars: ${{ inputs.test_vars }}
+        parallelism: ${{ inputs.test_parallelism }}
 
     - name: Collect Results
       id: results

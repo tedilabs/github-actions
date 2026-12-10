@@ -74,7 +74,10 @@ from discovered test files using Terraform's own matching behavior.
 
 Both `terraform.modules.integration.yaml` and `terraform.workspaces.integration.yaml`
 accept `test_enabled` (default `false`), `test_directory` (default `tests`),
-`test_filters`, `test_var_files`, and `test_vars`. For example:
+`test_filters`, `test_var_files`, `test_vars`, and `test_parallelism`.
+`test_parallelism` limits resource operations within each test run, not matrix jobs
+or concurrent test runs. It requires Terraform 1.12 or later when set; omitting it
+uses Terraform's default of 10. For example:
 
 ```yaml
 jobs:
@@ -82,6 +85,7 @@ jobs:
     uses: tedilabs/github-actions/.github/workflows/terraform.modules.integration.yaml@main
     with:
       test_enabled: true
+      test_parallelism: "5"
       test_directory: tests/unit
       test_filters: |
         tests/unit/outputs.tftest.hcl
