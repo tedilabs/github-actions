@@ -1,0 +1,262 @@
+name: Terraform Modules - Docs Autofix
+
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        description: >
+          JSON-encoded runs-on value.
+          Examples:
+          - '"ubuntu-latest"'
+          - '["self-hosted","linux","x64"]'
+        required: false
+        type: string
+        default: '"ubuntu-latest"'
+
+      paths:
+        type: string
+        required: false
+        default: |
+          modules/**
+          examples/**
+        description: "(Optional) File and directory patterns used to detect changed directories whose docs are regenerated, one per line. Defaults to `modules/**` and `examples/**`."
+      paths_max_depth:
+        type: string
+        required: false
+        default: "2"
+        description: "(Optional) The maximum depth of the changed directories. For example, `modules/foo/bar.tf` with a max depth of `2` is regenerated as `modules/foo`. Defaults to `2`."
+
+      terraform_docs_config_file:
+        type: string
+        required: false
+        description: "(Optional) The path to the `terraform-docs` config file, relative to the repository root. When omitted, or when the file does not exist, `terraform-docs` discovers `.terraform-docs.yml` from the module directory as usual. Keep it equal to `terraform_docs_config_file` of `terraform.modules.integration.yaml`."
+      terraform_docs_args:
+        type: string
+        required: false
+        default: --sort-by required
+        description: "(Optional) Additional arguments to pass to `terraform-docs`. Keep it equal to `terraform_docs_args` of `terraform.modules.integration.yaml` so the result passes `--output-check`. Defaults to `--sort-by required`."
+      allowed_files_regex:
+        type: string
+        required: false
+        default: '^(modules|examples)/[^/]+/README\.md$'
+        description: "(Optional) An extended regex that every file changed by the regeneration must match, or the job fails without pushing. Defaults to `README.md` files directly under `modules/*` and `examples/*`."
+
+    secrets:
+      github_app_client_id:
+        required: true
+        description: "(Required) The Client ID of the GitHub App that pushes the docs commit. Must also exist as a Dependabot secret, because Dependabot-triggered runs can only read Dependabot secrets."
+      github_app_private_key:
+        required: true
+        description: "(Required) The private key of the GitHub App. Must also exist as a Dependabot secret."
+
+
+jobs:
+  autofix:
+    name: Docs Autofix
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ fromJson(inputs.runs_on) }}
+
+    concurrency:
+      group: terraform-docs-autofix-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+
+    permissions:
+      contents: read
+
+    steps:
+    # A push with `GITHUB_TOKEN` does not start other workflows, and that run would still be Dependabot's.
+    # `contents: write` cannot edit workflow files; that requires `workflows: write`.
+    - name: Generate GitHub App Token
+      id: github-app-token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ secrets.github_app_client_id }}
+        private-key: ${{ secrets.github_app_private_key }}
+        permission-contents: write
+
+    # Pin the triggering SHA so a later push to the branch cannot change what this job reads.
+    - name: Checkout
+      id: checkout
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        fetch-depth: 0
+        token: ${{ steps.github-app-token.outputs.token }}
+
+    - name: Get Changed Directories
+      id: changed-dirs
+      uses: tedilabs/github-actions/.github/actions/git.changed-dirs@main
+      with:
+        paths: ${{ inputs.paths }}
+        max_depth: ${{ inputs.paths_max_depth }}
+
+    # `terraform-docs` only parses `.tf` files. It does not init or execute the updated module, and its version comes from the repo mise config, which Dependabot does not change.
+    - name: Set up tools
+      id: setup-tools
+      if: steps.changed-dirs.outputs.has_directories == 'true'
+      uses: tedilabs/github-actions/.github/actions/mise.setup-tools@main
+      with:
+        install_args: terraform-docs
+
+    - name: Regenerate Docs
+      id: regenerate
+      if: steps.changed-dirs.outputs.has_directories == 'true'
+      shell: bash
+      env:
+        DIRECTORIES: ${{ steps.changed-dirs.outputs.directories }}
+        CONFIG_FILE: ${{ inputs.terraform_docs_config_file }}
+        EXTRA_ARGS: ${{ inputs.terraform_docs_args }}
+      run: |
+        set -euo pipefail
+
+        config=""
+        if [ -n "${CONFIG_FILE}" ] && [ -f "${CONFIG_FILE}" ]; then
+          config="$(realpath "${CONFIG_FILE}")"
+        elif [ -n "${CONFIG_FILE}" ]; then
+          echo "::warning::terraform-docs config file not found: ${CONFIG_FILE}. Falling back to config discovery from the module directory."
+        fi
+
+        # `read` returns 1 on an empty string, which aborts the step under `set -e`.
+        extra_args=()
+        if [ -n "${EXTRA_ARGS}" ]; then
+          read -ra extra_args <<< "${EXTRA_ARGS}"
+        fi
+
+        directory_list="$(jq -r '.[]' <<< "${DIRECTORIES}")"
+        while IFS= read -r dir; do
+          [ -n "${dir}" ] || continue
+          target_dir="${dir%/}"
+
+          # Callers set `terraform_docs_skip_if_missing_markers`. A README with only one standard marker is still checked.
+          if [ -z "$(find "${target_dir}" -maxdepth 1 -type f \( -name '*.tf' -o -name '*.tf.json' \) -print -quit)" ]; then
+            echo "::notice::Skipping terraform-docs: no Terraform files in ${target_dir}."
+            continue
+          fi
+          if [ ! -f "${target_dir}/README.md" ]; then
+            echo "::notice::Skipping terraform-docs: ${target_dir}/README.md does not exist."
+            continue
+          fi
+          if ! grep -Fq -e '<!-- BEGIN_TF_DOCS -->' -e '<!-- END_TF_DOCS -->' "${target_dir}/README.md"; then
+            echo "::notice::Skipping terraform-docs: ${target_dir}/README.md has no standard documentation markers."
+            continue
+          fi
+
+          # The formatter is a positional subcommand and must come first.
+          args=(markdown table --output-file README.md)
+          if [ -n "${config}" ]; then
+            args+=(--config "${config}")
+          fi
+          args+=("${extra_args[@]}")
+          (
+            cd "${target_dir}"
+            terraform-docs "${args[@]}" .
+          )
+        done <<< "${directory_list}"
+
+    - name: Verify Scope
+      id: scope
+      if: steps.changed-dirs.outputs.has_directories == 'true'
+      shell: bash
+      env:
+        ALLOWED_FILES_REGEX: ${{ inputs.allowed_files_regex }}
+      run: |
+        set -euo pipefail
+
+        # `git status --porcelain` is not a fixed-width prefix for renames and quoted paths, so parsing it could hide a file outside the allowlist.
+        changed="$(
+          {
+            git diff --name-only
+            git diff --name-only --cached
+            git ls-files --others --exclude-standard
+          } | sed '/^$/d' | sort -u
+        )"
+        if [ -z "${changed}" ]; then
+          echo "The docs are already up to date."
+          echo "changed=false" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        # `grep` exits 1 when every path matches. Exit 2 is a bad regex: fail closed and do not push.
+        unexpected=""
+        grep_status=0
+        unexpected="$(grep -Evx -e "${ALLOWED_FILES_REGEX}" <<< "${changed}")" || grep_status=$?
+        if [ "${grep_status}" -gt 1 ]; then
+          echo "::error::allowed_files_regex is not a valid extended regex, or the check failed (${grep_status}): ${ALLOWED_FILES_REGEX}"
+          exit 1
+        fi
+        if [ -n "${unexpected}" ]; then
+          echo "::error::Regeneration changed files outside the allowed set (${ALLOWED_FILES_REGEX}):"
+          echo "${unexpected}"
+          exit 1
+        fi
+
+        echo "Regenerated files:"
+        echo "${changed}"
+        echo "changed=true" >> "${GITHUB_OUTPUT}"
+        {
+          echo "files<<EOF"
+          echo "${changed}"
+          echo "EOF"
+        } >> "${GITHUB_OUTPUT}"
+
+    # `head.ref` is attacker-controlled. Keep it in the environment so it is not interpolated into this script.
+    - name: Commit and Push
+      id: push
+      if: steps.scope.outputs.changed == 'true'
+      shell: bash
+      env:
+        HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        APP_SLUG: ${{ steps.github-app-token.outputs.app-slug }}
+        CHANGED_FILES: ${{ steps.scope.outputs.files }}
+      run: |
+        set -euo pipefail
+
+        mapfile -t files <<< "${CHANGED_FILES}"
+        cleaned=()
+        for file in "${files[@]}"; do
+          [ -n "${file}" ] || continue
+          cleaned+=("${file}")
+        done
+        if [ "${#cleaned[@]}" -eq 0 ]; then
+          echo "The docs are already up to date."
+          exit 0
+        fi
+
+        names=()
+        for file in "${cleaned[@]}"; do
+          case "${file}" in
+            modules/*/README.md|examples/*/README.md)
+              dir="${file%/README.md}"
+              names+=("${dir##*/}")
+              ;;
+            *)
+              names+=("${file}")
+              ;;
+          esac
+        done
+        modules="$(IFS=,; printf '%s' "${names[*]}")"
+        if [ "${#cleaned[@]}" -eq 1 ]; then
+          subject="docs(${modules}): sync module dependency versions"
+        else
+          subject="docs: sync module dependency versions"
+        fi
+
+        git config user.name "${APP_SLUG}[bot]"
+        git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+        git add -- "${cleaned[@]}"
+        git commit -m "${subject}" -m "Regenerated with terraform-docs after a Dependabot update. Modules: ${modules}"
+        git push origin "HEAD:refs/heads/${HEAD_REF}"
+
+        {
+          echo "### terraform-docs autofix"
+          echo
+          echo "Pushed \`${subject}\`:"
+          echo
+          for file in "${cleaned[@]}"; do
+            echo "- \`${file}\`"
+          done
+        } >> "${GITHUB_STEP_SUMMARY}"
