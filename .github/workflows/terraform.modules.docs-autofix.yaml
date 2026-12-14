@@ -54,9 +54,10 @@ on:
 jobs:
   autofix:
     name: Docs Autofix
+    # On `@dependabot recreate` or `rebase`, `github.actor` is the commenter, not Dependabot.
     if: >-
       github.event_name == 'pull_request' &&
-      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ fromJson(inputs.runs_on) }}
 
