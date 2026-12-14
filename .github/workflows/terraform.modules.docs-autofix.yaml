@@ -1,14 +1,3 @@
-# Regenerates the `terraform-docs` section of module and example READMEs on a Dependabot pull request and pushes
-# the result to the pull request branch, so the `terraform-docs` check of `terraform.modules.integration.yaml` passes.
-#
-# Why it needs a GitHub App token and Dependabot secrets:
-# - Runs triggered by Dependabot get a read-only `GITHUB_TOKEN` and only Dependabot secrets.
-# - A commit pushed with `GITHUB_TOKEN` does not trigger other workflows, so CI would never run on the new head commit.
-#   A commit pushed with a GitHub App token does, and that run is owned by the App, not by Dependabot,
-#   so it gets the normal token and secrets.
-#
-# Call it from a `pull_request` workflow (NOT `pull_request_target`), guarded by `github.actor == 'dependabot[bot]'`.
-
 name: Terraform Modules - Docs Autofix
 
 
@@ -65,14 +54,12 @@ on:
 jobs:
   autofix:
     name: Docs Autofix
-    # Defense in depth. The caller is expected to guard the same way.
     if: >-
       github.event_name == 'pull_request' &&
       github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ fromJson(inputs.runs_on) }}
 
-    # One run per pull request. A newer push supersedes the one in flight.
     concurrency:
       group: terraform-docs-autofix-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -81,8 +68,8 @@ jobs:
       contents: read
 
     steps:
-    # Scoped to this repository and to `contents: write`, which is all a README push needs.
-    # It can not change workflow files (that needs `workflows: write`).
+    # A push with `GITHUB_TOKEN` does not start other workflows, and that run would still be Dependabot's.
+    # `contents: write` cannot edit workflow files; that requires `workflows: write`.
     - name: Generate GitHub App Token
       id: github-app-token
       uses: actions/create-github-app-token@v3
@@ -91,7 +78,7 @@ jobs:
         private-key: ${{ secrets.github_app_private_key }}
         permission-contents: write
 
-    # Pin to the SHA that triggered the run, so a branch moved after the trigger can not smuggle content in.
+    # Pin the triggering SHA so a later push to the branch cannot change what this job reads.
     - name: Checkout
       id: checkout
       uses: actions/checkout@v7
@@ -107,9 +94,7 @@ jobs:
         paths: ${{ inputs.paths }}
         max_depth: ${{ inputs.paths_max_depth }}
 
-    # `terraform-docs` only parses `.tf` files. It never runs `terraform init`, downloads modules, or executes
-    # anything from the updated dependency. The tool version comes from the repository's mise config, which
-    # Dependabot does not edit.
+    # `terraform-docs` only parses `.tf` files. It does not init or execute the updated module, and its version comes from the repo mise config, which Dependabot does not change.
     - name: Set up tools
       id: setup-tools
       if: steps.changed-dirs.outputs.has_directories == 'true'
@@ -135,7 +120,7 @@ jobs:
           echo "::warning::terraform-docs config file not found: ${CONFIG_FILE}. Falling back to config discovery from the module directory."
         fi
 
-        # Same word splitting as `.github/actions/terraform.docs`. An empty string must not fail `read` under `set -e`.
+        # `read` returns 1 on an empty string, which aborts the step under `set -e`.
         extra_args=()
         if [ -n "${EXTRA_ARGS}" ]; then
           read -ra extra_args <<< "${EXTRA_ARGS}"
@@ -146,9 +131,7 @@ jobs:
           [ -n "${dir}" ] || continue
           target_dir="${dir%/}"
 
-          # Same skips as `.github/actions/terraform.docs` in non-recursive mode. Module repositories call the
-          # integration workflow with `terraform_docs_skip_if_missing_markers: true`, so a README with neither
-          # standard marker is not managed by `terraform-docs`. A file with only one marker is still validated.
+          # Callers set `terraform_docs_skip_if_missing_markers`. A README with only one standard marker is still checked.
           if [ -z "$(find "${target_dir}" -maxdepth 1 -type f \( -name '*.tf' -o -name '*.tf.json' \) -print -quit)" ]; then
             echo "::notice::Skipping terraform-docs: no Terraform files in ${target_dir}."
             continue
@@ -162,8 +145,7 @@ jobs:
             continue
           fi
 
-          # Same invocation as `.github/actions/terraform.docs` so the result passes its `--output-check`.
-          # The formatter is a positional subcommand, so it must come first.
+          # The formatter is a positional subcommand and must come first.
           args=(markdown table --output-file README.md)
           if [ -n "${config}" ]; then
             args+=(--config "${config}")
@@ -175,7 +157,6 @@ jobs:
           )
         done <<< "${directory_list}"
 
-    # Refuse to push anything but regenerated READMEs.
     - name: Verify Scope
       id: scope
       if: steps.changed-dirs.outputs.has_directories == 'true'
@@ -185,8 +166,7 @@ jobs:
       run: |
         set -euo pipefail
 
-        # Name-only diffs, not `git status --porcelain`. The status prefix is not a fixed 3 bytes for renames
-        # and quoted paths, and a mis-parse could hide a file outside the allowed set.
+        # `git status --porcelain` is not a fixed-width prefix for renames and quoted paths, so parsing it could hide a file outside the allowlist.
         changed="$(
           {
             git diff --name-only
@@ -223,7 +203,7 @@ jobs:
           echo "EOF"
         } >> "${GITHUB_OUTPUT}"
 
-    # Branch names are attacker-influenced input in general. Pass them through the environment, never inline.
+    # `head.ref` is attacker-controlled. Keep it in the environment so it is not interpolated into this script.
     - name: Commit and Push
       id: push
       if: steps.scope.outputs.changed == 'true'
