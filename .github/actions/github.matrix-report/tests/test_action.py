@@ -83,6 +83,14 @@ class MatrixReport(unittest.TestCase):
     self.collect("test", {"test": "skipped"})
     self.assertIn("| modules/example | ✅ | ⏭️ |", self.render(1, 0))
 
+  def test_lint_reports_only_tests_without_a_job(self):
+    self.collect("lint", {"fmt": "success", "test": "skipped"})
+    self.collect("lint", {"fmt": "success", "test": ""}, target="modules/other")
+    self.collect("test", {"test": "failure"}, target="modules/other")
+    report = self.render(2, 1)
+    self.assertIn("| modules/example | ✅ | ⏭️ |", report)
+    self.assertIn("| modules/other | ✅ | ❌ |", report)
+
   def test_existing_single_job_report_omits_disabled_checks(self):
     self.collect("lint", {"fmt": "success", "docs": ""})
     report = self.render(1, 0)

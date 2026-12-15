@@ -141,7 +141,9 @@ jobs:
 
     outputs:
       has_targets: ${{ steps.changed-workspaces.outputs.has_targets }}
-      targets: ${{ steps.changed-workspaces.outputs.targets }}
+      lint_targets: ${{ steps.test-targets.outputs.lint_targets }}
+      test_targets: ${{ steps.test-targets.outputs.test_targets }}
+      has_tests: ${{ steps.test-targets.outputs.has_tests }}
 
     steps:
     - name: Checkout
@@ -166,6 +168,14 @@ jobs:
         workspace_marker_file: ${{ inputs.workspace_marker_file }}
         workspace_exclude_dirs: ${{ inputs.workspace_exclude_dirs }}
 
+    - name: Select Terraform Test Targets
+      id: test-targets
+      uses: tedilabs/github-actions/.github/actions/terraform.test-targets@main
+      with:
+        targets: ${{ steps.changed-workspaces.outputs.targets }}
+        test_directory: ${{ inputs.test_directory }}
+        test_enabled: ${{ inputs.test_enabled }}
+
 
   lint:
     name: Lint (${{ matrix.project }}${{ matrix.workspace && format(' / {0}', matrix.workspace) || '' }})
@@ -177,7 +187,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(needs.changed.outputs.targets) }}
+        include: ${{ fromJson(needs.changed.outputs.lint_targets) }}
 
     steps:
     - name: Checkout
@@ -264,7 +274,8 @@ jobs:
             "fmt": "${{ inputs.fmt_enabled && (steps.fmt.outputs.skipped == 'true' && 'skipped' || steps.fmt.outcome) || '' }}",
             "validate": "${{ inputs.validate_enabled && (steps.validate.outputs.skipped == 'true' && 'skipped' || steps.validate.outcome) || '' }}",
             "tflint": "${{ inputs.tflint_enabled && (steps.tflint.outputs.skipped == 'true' && 'skipped' || steps.tflint.outcome) || '' }}",
-            "docs": "${{ inputs.terraform_docs_enabled && (steps.docs.outputs.skipped == 'true' && 'skipped' || steps.docs.outcome) || '' }}"
+            "docs": "${{ inputs.terraform_docs_enabled && (steps.docs.outputs.skipped == 'true' && 'skipped' || steps.docs.outcome) || '' }}",
+            "test": "${{ inputs.test_enabled && !matrix.has_tests && 'skipped' || '' }}"
           }
 
 
@@ -272,13 +283,13 @@ jobs:
     name: Test (${{ matrix.project }}${{ matrix.workspace && format(' / {0}', matrix.workspace) || '' }})
     needs:
     - changed
-    if: inputs.test_enabled && needs.changed.outputs.has_targets == 'true'
+    if: inputs.test_enabled && needs.changed.outputs.has_tests == 'true'
     runs-on: ${{ fromJson(inputs.runs_on) }}
 
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(needs.changed.outputs.targets) }}
+        include: ${{ fromJson(needs.changed.outputs.test_targets) }}
 
     steps:
     - name: Checkout
