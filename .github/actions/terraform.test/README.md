@@ -95,17 +95,22 @@ jobs:
 ```
 
 Use `terraform.workspaces.integration.yaml` for workspace repositories with the
-same test inputs. Modules run tests in each changed directory. Workspaces run
+same test inputs. Modules look for tests in each changed directory. Workspaces run
 tests in the project directory with `TF_WORKSPACE` set to the changed workspace;
 test paths are relative to the project, not the workspace subdirectory. Workspace
 variable files are not loaded automatically. Use test-file variables or explicit
 `test_var_files` / `test_vars` as appropriate; these workflow inputs apply to every
 matrix target and do not interpolate workspace names.
 
-The job graph is `changed -> [lint, test] -> report`: lint and test run independently,
-and the existing report combines their results into one row per target and one
-sticky PR comment. A failed test fails its job after collecting results. Targets
-without test files show `skipped`; disabling tests omits the test column entirely.
+The `changed` job uses [`terraform.resolve-targets`](../terraform.resolve-targets/action.yaml)
+to build the lint and test matrices. Lint covers every changed target. A project
+with tests gets a Test job for each changed workspace. A target without tests
+needs no Test runner.
+
+Lint and Test run independently. The report combines their results into one
+row per target and one sticky PR comment. A failed test fails its job after
+collecting results. Targets without tests show `skipped` when testing is
+enabled. Disabling tests omits the test column entirely.
 Terraform is installed from the same repository/directory mise configuration as
 lint. The existing `terraform_host` and `terraform_token` configure private registry
 access in both jobs; they do not configure cloud-provider credentials.
@@ -147,6 +152,7 @@ With Terraform, Bash, jq, and Python with PyYAML installed:
 
 ```sh
 python3 .github/actions/terraform.test/tests/test_action.py
+python3 .github/actions/terraform.resolve-targets/tests/test_action.py
 ```
 
 Alternatively, use `uv run --with pyyaml python` in place of `python3`.

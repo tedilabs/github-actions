@@ -143,7 +143,9 @@ jobs:
 
     outputs:
       has_directories: ${{ steps.changed-dirs.outputs.has_directories }}
-      directories: ${{ steps.changed-dirs.outputs.directories }}
+      lint_targets: ${{ steps.resolve-targets.outputs.lint_targets }}
+      test_targets: ${{ steps.resolve-targets.outputs.test_targets }}
+      has_tests: ${{ steps.resolve-targets.outputs.has_tests }}
 
     steps:
     - name: Checkout
@@ -159,6 +161,14 @@ jobs:
         paths: ${{ inputs.paths }}
         max_depth: ${{ inputs.paths_max_depth }}
 
+    - name: Resolve Terraform Targets
+      id: resolve-targets
+      uses: tedilabs/github-actions/.github/actions/terraform.resolve-targets@main
+      with:
+        targets: ${{ steps.changed-dirs.outputs.directories }}
+        test_directory: ${{ inputs.test_directory }}
+        test_enabled: ${{ inputs.test_enabled }}
+
 
   lint:
     name: Lint (${{ matrix.path }})
@@ -170,7 +180,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        path: ${{ fromJson(needs.changed.outputs.directories) }}
+        include: ${{ fromJson(needs.changed.outputs.lint_targets) }}
 
     steps:
     - name: Checkout
@@ -257,7 +267,8 @@ jobs:
             "fmt": "${{ inputs.fmt_enabled && (steps.fmt.outputs.skipped == 'true' && 'skipped' || steps.fmt.outcome) || '' }}",
             "validate": "${{ inputs.validate_enabled && (steps.validate.outputs.skipped == 'true' && 'skipped' || steps.validate.outcome) || '' }}",
             "tflint": "${{ inputs.tflint_enabled && (steps.tflint.outputs.skipped == 'true' && 'skipped' || steps.tflint.outcome) || '' }}",
-            "docs": "${{ inputs.terraform_docs_enabled && (steps.docs.outputs.skipped == 'true' && 'skipped' || steps.docs.outcome) || '' }}"
+            "docs": "${{ inputs.terraform_docs_enabled && (steps.docs.outputs.skipped == 'true' && 'skipped' || steps.docs.outcome) || '' }}",
+            "test": "${{ inputs.test_enabled && !matrix.has_tests && 'skipped' || '' }}"
           }
 
 
@@ -265,13 +276,13 @@ jobs:
     name: Test (${{ matrix.path }})
     needs:
     - changed
-    if: inputs.test_enabled && needs.changed.outputs.has_directories == 'true'
+    if: inputs.test_enabled && needs.changed.outputs.has_tests == 'true'
     runs-on: ${{ fromJson(inputs.runs_on) }}
 
     strategy:
       fail-fast: false
       matrix:
-        path: ${{ fromJson(needs.changed.outputs.directories) }}
+        include: ${{ fromJson(needs.changed.outputs.test_targets) }}
 
     steps:
     - name: Checkout

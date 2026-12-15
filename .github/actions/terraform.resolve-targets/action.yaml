@@ -1,0 +1,64 @@
+name: Terraform - Resolve Targets
+description: Build lint and test matrices from changed Terraform directories or workspace targets.
+
+
+inputs:
+  targets:
+    required: true
+    description: "A JSON array of module paths from git.changed-dirs or project and workspace objects from terraform.changed-workspaces."
+  test_directory:
+    required: false
+    default: tests
+    description: "Directory to scan alongside each module or project root. Discovery is non-recursive."
+  test_enabled:
+    required: false
+    default: "true"
+    description: "Set to false to return all lint targets without scanning for tests."
+
+outputs:
+  lint_targets:
+    value: ${{ steps.filter.outputs.lint_targets }}
+    description: "All targets for matrix.include, with path or project and workspace fields and a has_tests boolean."
+  test_targets:
+    value: ${{ steps.filter.outputs.test_targets }}
+    description: "Targets with test files for matrix.include, as path or project and workspace objects."
+  has_tests:
+    value: ${{ steps.filter.outputs.has_tests }}
+    description: "Whether test_targets is non-empty."
+
+
+runs:
+  using: composite
+
+  steps:
+  - name: Resolve Lint and Test Targets
+    id: filter
+    shell: bash
+    env:
+      TARGETS: ${{ inputs.targets }}
+      TEST_DIRECTORY: ${{ inputs.test_directory }}
+      TEST_ENABLED: ${{ inputs.test_enabled }}
+    run: |
+      # Match terraform.test's non-recursive discovery before scheduling any test jobs.
+      tested=()
+      if [ "$TEST_ENABLED" = "true" ]; then
+        shopt -s nullglob
+        while IFS= read -r -d '' dir; do
+          for file in "$dir"/*.tftest.{hcl,json} "$dir/${TEST_DIRECTORY:-tests}"/*.tftest.{hcl,json}; do
+            if [ -f "$file" ]; then
+              tested+=("$dir")
+              break
+            fi
+          done
+        done < <(jq -j 'map(if type == "string" then . else .project end) | unique[] | ., "\u0000"' <<< "$TARGETS")
+      fi
+
+      # Lint reports skipped tests for targets that have no test job of their own.
+      jq -r --args '
+        map(if type == "string" then {path: .} else . end)
+        | map((.path // .project) as $dir | . + {has_tests: ($ARGS.positional | index($dir) != null)}) as $lint
+        | ($lint | map(select(.has_tests) | del(.has_tests))) as $tests
+        | "lint_targets=\($lint | tojson)",
+          "test_targets=\($tests | tojson)",
+          "has_tests=\($tests | length > 0)"
+      ' -- "${tested[@]}" <<< "$TARGETS" >> "$GITHUB_OUTPUT"
