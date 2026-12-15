@@ -11,7 +11,7 @@ import yaml
 GITHUB = Path(__file__).resolve().parents[3]
 
 
-class TerraformTestTargets(unittest.TestCase):
+class TerraformResolveTargets(unittest.TestCase):
   def setUp(self):
     temporary = tempfile.TemporaryDirectory()
     self.addCleanup(temporary.cleanup)
@@ -25,9 +25,9 @@ class TerraformTestTargets(unittest.TestCase):
   def check_matrix(self, kind, targets, expected, directory="tests", enabled=True):
     workflow = GITHUB / f"workflows/terraform.{kind}.integration.yaml"
     jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    step = next(s for s in jobs["changed"]["steps"] if s.get("id") == "test-targets")
-    self.assertIn("terraform.test-targets@", step["uses"])
-    action = GITHUB / "actions/terraform.test-targets/action.yaml"
+    step = next(s for s in jobs["changed"]["steps"] if s.get("id") == "resolve-targets")
+    self.assertIn("terraform.resolve-targets@", step["uses"])
+    action = GITHUB / "actions/terraform.resolve-targets/action.yaml"
     script = yaml.safe_load(action.read_text())["runs"]["steps"][0]["run"]
     output = self.root / "outputs"
     output.write_text("")

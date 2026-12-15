@@ -5,8 +5,7 @@ on:
   pull_request:
     paths:
     - .github/actions/github.matrix-report/**
-    - .github/actions/terraform.test/tests/test_targets.py
-    - .github/actions/terraform.test-targets/**
+    - .github/actions/terraform.resolve-targets/**
     - .github/workflows/github.matrix-report.test.yaml
     - .github/workflows/terraform.modules.integration.yaml
     - .github/workflows/terraform.workspaces.integration.yaml
@@ -15,8 +14,7 @@ on:
     - main
     paths:
     - .github/actions/github.matrix-report/**
-    - .github/actions/terraform.test/tests/test_targets.py
-    - .github/actions/terraform.test-targets/**
+    - .github/actions/terraform.resolve-targets/**
     - .github/workflows/github.matrix-report.test.yaml
     - .github/workflows/terraform.modules.integration.yaml
     - .github/workflows/terraform.workspaces.integration.yaml
@@ -47,4 +45,4 @@ jobs:
     - name: Test
       run: |
         uv run --with pyyaml python .github/actions/github.matrix-report/tests/test_action.py
-        uv run --with pyyaml python .github/actions/terraform.test/tests/test_targets.py
+        uv run --with pyyaml python .github/actions/terraform.resolve-targets/tests/test_action.py

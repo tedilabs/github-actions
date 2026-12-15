@@ -143,9 +143,9 @@ jobs:
 
     outputs:
       has_directories: ${{ steps.changed-dirs.outputs.has_directories }}
-      lint_targets: ${{ steps.test-targets.outputs.lint_targets }}
-      test_targets: ${{ steps.test-targets.outputs.test_targets }}
-      has_tests: ${{ steps.test-targets.outputs.has_tests }}
+      lint_targets: ${{ steps.resolve-targets.outputs.lint_targets }}
+      test_targets: ${{ steps.resolve-targets.outputs.test_targets }}
+      has_tests: ${{ steps.resolve-targets.outputs.has_tests }}
 
     steps:
     - name: Checkout
@@ -161,9 +161,9 @@ jobs:
         paths: ${{ inputs.paths }}
         max_depth: ${{ inputs.paths_max_depth }}
 
-    - name: Select Terraform Test Targets
-      id: test-targets
-      uses: tedilabs/github-actions/.github/actions/terraform.test-targets@main
+    - name: Resolve Terraform Targets
+      id: resolve-targets
+      uses: tedilabs/github-actions/.github/actions/terraform.resolve-targets@main
       with:
         targets: ${{ steps.changed-dirs.outputs.directories }}
         test_directory: ${{ inputs.test_directory }}

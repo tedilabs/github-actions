@@ -141,9 +141,9 @@ jobs:
 
     outputs:
       has_targets: ${{ steps.changed-workspaces.outputs.has_targets }}
-      lint_targets: ${{ steps.test-targets.outputs.lint_targets }}
-      test_targets: ${{ steps.test-targets.outputs.test_targets }}
-      has_tests: ${{ steps.test-targets.outputs.has_tests }}
+      lint_targets: ${{ steps.resolve-targets.outputs.lint_targets }}
+      test_targets: ${{ steps.resolve-targets.outputs.test_targets }}
+      has_tests: ${{ steps.resolve-targets.outputs.has_tests }}
 
     steps:
     - name: Checkout
@@ -168,9 +168,9 @@ jobs:
         workspace_marker_file: ${{ inputs.workspace_marker_file }}
         workspace_exclude_dirs: ${{ inputs.workspace_exclude_dirs }}
 
-    - name: Select Terraform Test Targets
-      id: test-targets
-      uses: tedilabs/github-actions/.github/actions/terraform.test-targets@main
+    - name: Resolve Terraform Targets
+      id: resolve-targets
+      uses: tedilabs/github-actions/.github/actions/terraform.resolve-targets@main
       with:
         targets: ${{ steps.changed-workspaces.outputs.targets }}
         test_directory: ${{ inputs.test_directory }}

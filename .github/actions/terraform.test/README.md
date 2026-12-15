@@ -102,9 +102,10 @@ variable files are not loaded automatically. Use test-file variables or explicit
 `test_var_files` / `test_vars` as appropriate; these workflow inputs apply to every
 matrix target and do not interpolate workspace names.
 
-The `changed` job checks for test files before building the matrices. Lint
-covers every changed target. A project with tests gets a Test job for each
-changed workspace. A target without tests needs no Test runner.
+The `changed` job uses [`terraform.resolve-targets`](../terraform.resolve-targets/action.yaml)
+to build the lint and test matrices. Lint covers every changed target. A project
+with tests gets a Test job for each changed workspace. A target without tests
+needs no Test runner.
 
 Lint and Test run independently. The report combines their results into one
 row per target and one sticky PR comment. A failed test fails its job after
@@ -151,7 +152,7 @@ With Terraform, Bash, jq, and Python with PyYAML installed:
 
 ```sh
 python3 .github/actions/terraform.test/tests/test_action.py
-python3 .github/actions/terraform.test/tests/test_targets.py
+python3 .github/actions/terraform.resolve-targets/tests/test_action.py
 ```
 
 Alternatively, use `uv run --with pyyaml python` in place of `python3`.

@@ -1,4 +1,4 @@
-name: Terraform - Test Targets
+name: Terraform - Resolve Targets
 description: Build lint and test matrices from changed Terraform directories or workspace targets.
 
 
@@ -31,7 +31,7 @@ runs:
   using: composite
 
   steps:
-  - name: Find Terraform Tests
+  - name: Resolve Lint and Test Targets
     id: filter
     shell: bash
     env:
