@@ -143,7 +143,9 @@ jobs:
 
     outputs:
       has_directories: ${{ steps.changed-dirs.outputs.has_directories }}
-      directories: ${{ steps.changed-dirs.outputs.directories }}
+      lint_targets: ${{ steps.test-targets.outputs.lint_targets }}
+      test_targets: ${{ steps.test-targets.outputs.test_targets }}
+      has_tests: ${{ steps.test-targets.outputs.has_tests }}
 
     steps:
     - name: Checkout
@@ -159,6 +161,38 @@ jobs:
         paths: ${{ inputs.paths }}
         max_depth: ${{ inputs.paths_max_depth }}
 
+    - name: Select Terraform Test Targets
+      id: test-targets
+      shell: bash
+      env:
+        TARGETS: ${{ steps.changed-dirs.outputs.directories }}
+        TEST_DIRECTORY: ${{ inputs.test_directory }}
+        TEST_ENABLED: ${{ inputs.test_enabled }}
+      run: |
+        # Match terraform.test's non-recursive discovery before scheduling any test jobs.
+        tested=()
+        if [ "$TEST_ENABLED" = "true" ]; then
+          shopt -s nullglob
+          while IFS= read -r -d '' dir; do
+            for file in "$dir"/*.tftest.{hcl,json} "$dir/${TEST_DIRECTORY:-tests}"/*.tftest.{hcl,json}; do
+              if [ -f "$file" ]; then
+                tested+=("$dir")
+                break
+              fi
+            done
+          done < <(jq -j '.[] | ., "\u0000"' <<< "$TARGETS")
+        fi
+
+        # Lint reports skipped tests for targets that have no test job of their own.
+        jq -r --args '
+          map({path: .})
+          | map(.path as $dir | . + {has_tests: ($ARGS.positional | index($dir) != null)}) as $lint
+          | ($lint | map(select(.has_tests) | del(.has_tests))) as $tests
+          | "lint_targets=\($lint | tojson)",
+            "test_targets=\($tests | tojson)",
+            "has_tests=\($tests | length > 0)"
+        ' -- "${tested[@]}" <<< "$TARGETS" >> "$GITHUB_OUTPUT"
+
 
   lint:
     name: Lint (${{ matrix.path }})
@@ -170,7 +204,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        path: ${{ fromJson(needs.changed.outputs.directories) }}
+        include: ${{ fromJson(needs.changed.outputs.lint_targets) }}
 
     steps:
     - name: Checkout
@@ -257,7 +291,8 @@ jobs:
             "fmt": "${{ inputs.fmt_enabled && (steps.fmt.outputs.skipped == 'true' && 'skipped' || steps.fmt.outcome) || '' }}",
             "validate": "${{ inputs.validate_enabled && (steps.validate.outputs.skipped == 'true' && 'skipped' || steps.validate.outcome) || '' }}",
             "tflint": "${{ inputs.tflint_enabled && (steps.tflint.outputs.skipped == 'true' && 'skipped' || steps.tflint.outcome) || '' }}",
-            "docs": "${{ inputs.terraform_docs_enabled && (steps.docs.outputs.skipped == 'true' && 'skipped' || steps.docs.outcome) || '' }}"
+            "docs": "${{ inputs.terraform_docs_enabled && (steps.docs.outputs.skipped == 'true' && 'skipped' || steps.docs.outcome) || '' }}",
+            "test": "${{ inputs.test_enabled && !matrix.has_tests && 'skipped' || '' }}"
           }
 
 
@@ -265,13 +300,13 @@ jobs:
     name: Test (${{ matrix.path }})
     needs:
     - changed
-    if: inputs.test_enabled && needs.changed.outputs.has_directories == 'true'
+    if: inputs.test_enabled && needs.changed.outputs.has_tests == 'true'
     runs-on: ${{ fromJson(inputs.runs_on) }}
 
     strategy:
       fail-fast: false
       matrix:
-        path: ${{ fromJson(needs.changed.outputs.directories) }}
+        include: ${{ fromJson(needs.changed.outputs.test_targets) }}
 
     steps:
     - name: Checkout
